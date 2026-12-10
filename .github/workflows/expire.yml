@@ -1,9 +1,15 @@
 name: Expire temporary share
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "47 9 13 12 *"
+    - cron: "2 10 13 12 *"
+    - cron: "47 10 13 12 *"
+    - cron: "47 9 14 12 *"
 permissions:
   contents: read
   issues: write
+  actions: write
 concurrency:
   group: expire-temporary-share
   cancel-in-progress: false
@@ -40,5 +46,10 @@ jobs:
           code,_=req('/issues/comments/'+str(cid));assert code==404
           if not c.get('verification_only'):
            code,_=req('/issues/'+str(number),'PATCH',{'title':'临时资料分享｜已过期','body':'此链接已过期，分享资料已自动删除。','state':'closed'});assert code==200
+          if not c.get('verification_only'):
+           try:
+            code,_=req('/actions/workflows/expire.yml/disable','PUT');assert code==204
+           except Exception:
+            print('Content already deleted; follow-up may be needed to disable completed workflow.')
           print('Verified: expired share comment deleted; API returns404. No personal content logged.')
           PYCODE
