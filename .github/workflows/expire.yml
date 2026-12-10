@@ -1,0 +1,44 @@
+name: Expire temporary share
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: expire-temporary-share
+  cancel-in-progress: false
+jobs:
+  expire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete expired shared content
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,json,urllib.request,urllib.error,base64,datetime,hashlib
+          repo=os.environ['GITHUB_REPOSITORY'];token=os.environ['GH_TOKEN'];ref=os.environ['GITHUB_SHA'];root='https://api.github.com/repos/'+repo
+          headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'temporary-share-expiry'}
+          def req(path,method='GET',data=None):
+           r=urllib.request.Request(root+path,data=json.dumps(data).encode() if data is not None else None,headers=headers,method=method)
+           try:
+            with urllib.request.urlopen(r,timeout=30) as z:
+             raw=z.read();return z.status,json.loads(raw) if raw else None
+           except urllib.error.HTTPError as e:
+            if e.code==404:return 404,None
+            raise
+          _,v=req('/contents/share.json?ref='+ref);c=json.loads(base64.b64decode(v['content']));assert c['repository']==repo
+          expiry=datetime.datetime.fromisoformat(c['expires_at'].replace('Z','+00:00'));now=datetime.datetime.now(datetime.timezone.utc)
+          if now<expiry:
+           print('Not expired; no changes.');raise SystemExit(0)
+          number=int(c['issue_number']);cid=int(c['comment_id']);code,item=req('/issues/comments/'+str(cid))
+          if code!=404:
+           assert item['issue_url'].endswith('/issues/'+str(number))
+           assert hashlib.sha256(item['body'].encode()).hexdigest()==c['comment_sha256'],'Content identity changed; review required'
+           code,_=req('/issues/comments/'+str(cid),'DELETE');assert code==204
+          code,_=req('/issues/comments/'+str(cid));assert code==404
+          if not c.get('verification_only'):
+           code,_=req('/issues/'+str(number),'PATCH',{'title':'临时资料分享｜已过期','body':'此链接已过期，分享资料已自动删除。','state':'closed'});assert code==200
+          print('Verified: expired share comment deleted; API returns404. No personal content logged.')
+          PYCODE
